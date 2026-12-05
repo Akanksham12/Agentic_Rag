@@ -23,6 +23,7 @@ dependencies = [
     "pypdf>=4.2",                   # PDF text extraction
     "sentence-transformers>=3.0",   # local MiniLM embeddings
     "chromadb>=0.5",                # persistent local vector DB
+    "flashrank>=0.2.10",             # local cross-encoder reranking
 
     # Agent
     "langgraph>=0.2",               # the agent state graph

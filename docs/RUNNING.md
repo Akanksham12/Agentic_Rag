@@ -62,8 +62,14 @@ to `.chroma/`. It runs once; subsequent starts reuse the stored index.
 ```
 
 Open the interactive docs at **http://localhost:8080/docs**. Use
-`POST /query` -> *Try it out* -> *Execute* to ask a question. Stop the server
+`POST /query` -> *Try it out* -> *Execute* to ask a question. If
+`LLM_PROVIDER=groq`, provide your own key in the `x-groq-api-key` header; the
+public query endpoint does not fall back to a shared server key. Stop the server
 with `Ctrl + C`.
+
+The hosted Gradio demo also requires a visitor-provided Groq key per query.
+Keys are used only for the current request and are not stored or logged by the
+app.
 
 > Port note: if `8080` is in use, pick another free port. On some Windows
 > machines port `8000` falls in a reserved range and fails to bind — `8080`

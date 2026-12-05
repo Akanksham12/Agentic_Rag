@@ -8,12 +8,22 @@ without a live model or network.
 
 from __future__ import annotations
 
-from app.agent.graph import build_graph
+import app.agent.graph as graph_module
+from app.agent.graph import RagAgent, build_graph
 from app.agent.nodes import AgentNodes
 from app.agent.prompts import IDK_MESSAGE, REFUSE_MESSAGE
 from app.config import Settings
 from app.llm.base import LLMProvider, Message
 from app.vectorstore.chroma_store import SearchResult
+
+
+class FakeReranker:
+    def __init__(self) -> None:
+        self.call = None
+
+    def rerank(self, query, results, top_k):
+        self.call = {"query": query, "candidate_count": len(results), "top_k": top_k}
+        return results[:top_k]
 
 
 class FakeProvider(LLMProvider):
@@ -62,7 +72,9 @@ class FakeEmbedder:
 
 
 class FakeStore:
-    def __init__(self, results: list[SearchResult], fallback: list[SearchResult] | None = None) -> None:
+    def __init__(
+        self, results: list[SearchResult], fallback: list[SearchResult] | None = None
+    ) -> None:
         self._results = results
         self._fallback = fallback or []
 
@@ -90,6 +102,7 @@ def make_agent(
         provider=FakeProvider(route=route, relevant=relevant, grounded=grounded),
         embedder=FakeEmbedder(),
         store=FakeStore(results),
+        reranker=FakeReranker(),
         settings=settings,
     )
     return build_graph(nodes, settings)
@@ -99,24 +112,34 @@ def make_agent(
 
 
 def test_retrieve_increments_attempts_and_returns_hits() -> None:
+    reranker = FakeReranker()
     nodes = AgentNodes(
         provider=FakeProvider(),
         embedder=FakeEmbedder(),
         store=FakeStore([SearchResult("x", {"source": "a"}, 0.5)]),
-        settings=Settings(),
+        reranker=reranker,
+        settings=Settings(top_k=8),
     )
     out = nodes.retrieve({"question": "q", "attempts": 0})
     assert out["attempts"] == 1
     assert len(out["retrieved"]) == 1
+    assert reranker.call == {"query": "q", "candidate_count": 1, "top_k": 8}
 
 
 def test_retrieve_uses_keyword_fallback_for_weak_semantic_results() -> None:
     weak = [SearchResult("random chunk", {"source": "chain.pdf"}, 0.01)]
-    strong = [SearchResult("BERT stands for Bidirectional Encoder Representations from Transformers.", {"source": "bert.pdf"}, 0.9)]
+    strong = [
+        SearchResult(
+            "BERT stands for Bidirectional Encoder Representations from Transformers.",
+            {"source": "bert.pdf"},
+            0.9,
+        )
+    ]
     nodes = AgentNodes(
         provider=FakeProvider(),
         embedder=FakeEmbedder(),
         store=FakeStore(weak, strong),
+        reranker=FakeReranker(),
         settings=Settings(),
     )
     out = nodes.retrieve({"question": "what does BERT stand for?", "attempts": 0})
@@ -160,6 +183,7 @@ def test_model_idk_answer_is_marked_abstained() -> None:
         provider=FakeProvider(answer=IDK_MESSAGE),
         embedder=FakeEmbedder(),
         store=FakeStore([SearchResult("context", {"source": "lora.pdf"}, 0.9)]),
+        reranker=FakeReranker(),
         settings=Settings(enable_grounding_check=False),
     )
     result = nodes.generate(
@@ -201,8 +225,35 @@ def test_transform_query_keeps_query_generic() -> None:
         provider=GenericProvider(),
         embedder=FakeEmbedder(),
         store=FakeStore([]),
+        reranker=FakeReranker(),
         settings=Settings(),
     )
     out = nodes.transform_query({"question": "What is LoRa?"})
     assert "Low-Rank Adaptation" not in out["rewritten_question"]
     assert "LoRa" in out["rewritten_question"]
+
+
+def test_agent_uses_request_key_without_mutating_shared_provider(monkeypatch) -> None:
+    settings = Settings(enable_grounding_check=False)
+    shared_provider = FakeProvider()
+    request_provider = FakeProvider()
+    nodes = AgentNodes(
+        provider=shared_provider,
+        embedder=FakeEmbedder(),
+        store=FakeStore([SearchResult("context", {"source": "paper.pdf"}, 0.9)]),
+        reranker=FakeReranker(),
+        settings=settings,
+    )
+    captured = {}
+
+    def make_request_provider(name, api_key):
+        captured.update(name=name, api_key=api_key)
+        return request_provider
+
+    monkeypatch.setattr(graph_module, "get_provider", make_request_provider)
+    agent = RagAgent(nodes=nodes, settings=settings)
+
+    agent.run("question", api_key="visitor-key")
+
+    assert captured == {"name": "groq", "api_key": "visitor-key"}
+    assert agent.nodes.provider is shared_provider

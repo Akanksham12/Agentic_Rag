@@ -24,6 +24,7 @@ from langgraph.graph import END, START, StateGraph
 from app.agent.nodes import AgentNodes
 from app.agent.state import AgentState
 from app.config import Settings, get_settings
+from app.llm.factory import get_provider
 from app.logging import get_logger
 
 logger = get_logger(__name__)
@@ -129,17 +130,32 @@ class RagAgent:
         self.nodes = nodes or AgentNodes(settings=self.settings)
         self.graph = build_graph(self.nodes, self.settings)
 
-    def run(self, question: str, top_k: int | None = None) -> dict:
+    def run(
+        self, question: str, top_k: int | None = None, api_key: str | None = None
+    ) -> dict:
         """Answer ``question`` and return the answer with its decision trace.
 
         Args:
             question: The user's question.
             top_k: Optional per-request retrieval depth (defaults to ``TOP_K``).
+            api_key: Optional per-request Groq key; it is never stored on the
+                shared agent, so concurrent users cannot replace one another's key.
         """
+        graph = self.graph
+        if api_key is not None:
+            request_nodes = AgentNodes(
+                provider=get_provider("groq", api_key=api_key),
+                embedder=self.nodes.embedder,
+                store=self.nodes.store,
+                reranker=self.nodes.reranker,
+                settings=self.settings,
+            )
+            graph = build_graph(request_nodes, self.settings)
+
         initial: dict = {"question": question, "attempts": 0}
         if top_k is not None:
             initial["top_k"] = top_k
-        final = self.graph.invoke(initial)
+        final = graph.invoke(initial)
         route = "refused" if final.get("refused") else final.get("route", "retrieve")
         return {
             "answer": final.get("answer", ""),

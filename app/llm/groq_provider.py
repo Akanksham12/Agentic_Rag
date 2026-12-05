@@ -21,8 +21,6 @@ class GroqProvider(LLMProvider):
         model: Override the configured ``GROQ_MODEL``.
         api_key: Override the configured ``GROQ_API_KEY`` (env by default).
 
-    Raises:
-        ValueError: If no API key is available.
     """
 
     name = "groq"
@@ -31,13 +29,9 @@ class GroqProvider(LLMProvider):
         from groq import Groq
 
         settings = get_settings()
-        key = api_key or settings.groq_api_key
-        if not key:
-            raise ValueError(
-                "GROQ_API_KEY is not set. Set it in the environment to use the Groq provider."
-            )
+        key = api_key if api_key is not None else settings.groq_api_key
         self.model = model or settings.groq_model
-        self._client = Groq(api_key=key)
+        self._client = Groq(api_key=key) if key else None
 
     def generate(
         self,
@@ -46,6 +40,11 @@ class GroqProvider(LLMProvider):
         max_tokens: int | None = None,
     ) -> str:
         """Call Groq's chat completions API and return the message text."""
+        if self._client is None:
+            raise ValueError(
+                "A Groq API key is required. Provide one for this request or configure "
+                "GROQ_API_KEY for internal use."
+            )
         request = {
             "model": self.model,
             "messages": messages,

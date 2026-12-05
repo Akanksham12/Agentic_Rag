@@ -65,7 +65,8 @@ def create_app() -> FastAPI:
         description=(
             "An adaptive + corrective RAG agent over a local document store. "
             "POST a question to /query and inspect the decision trace in the "
-            "response."
+            "response. When using Groq, provide your own key in the "
+            "x-groq-api-key header; public queries do not use a shared server key."
         ),
         lifespan=lifespan,
     )

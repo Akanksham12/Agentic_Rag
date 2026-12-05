@@ -14,12 +14,14 @@ from app.logging import get_logger
 logger = get_logger(__name__)
 
 
-def get_provider(name: str | None = None) -> LLMProvider:
+def get_provider(name: str | None = None, api_key: str | None = None) -> LLMProvider:
     """Return an LLM provider instance.
 
     Args:
         name: ``"ollama"`` or ``"groq"``. Defaults to the configured
             ``LLM_PROVIDER``.
+        api_key: Optional per-request Groq key. When supplied, it takes
+            precedence over any server-side key.
 
     Raises:
         ValueError: If ``name`` is not a known provider.
@@ -34,7 +36,7 @@ def get_provider(name: str | None = None) -> LLMProvider:
     if name == "groq":
         from app.llm.groq_provider import GroqProvider
 
-        return GroqProvider()
+        return GroqProvider(api_key=api_key)
     raise ValueError(f"Unknown LLM provider {name!r}; expected 'ollama' or 'groq'.")
 
 

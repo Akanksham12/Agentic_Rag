@@ -33,6 +33,7 @@ from app.llm.base import LLMProvider, system, user
 from app.llm.factory import get_provider
 from app.logging import get_logger
 from app.vectorstore.chroma_store import ChromaStore, SearchResult
+from app.vectorstore.reranker import FlashRankReranker
 
 logger = get_logger(__name__)
 
@@ -69,12 +70,14 @@ class AgentNodes:
         provider: LLMProvider | None = None,
         embedder: Embedder | None = None,
         store: ChromaStore | None = None,
+        reranker: FlashRankReranker | None = None,
         settings: Settings | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.provider = provider or get_provider()
         self.embedder = embedder or Embedder()
         self.store = store or ChromaStore()
+        self.reranker = reranker or FlashRankReranker()
 
     # -- basic RAG primitives -----------------------------------------------
 
@@ -82,12 +85,13 @@ class AgentNodes:
         """Embed the (possibly rewritten) query and fetch top-k chunks."""
         query = state.get("rewritten_question") or state["question"]
         top_k = state.get("top_k") or self.settings.top_k
+        candidate_k = min(max(top_k * 3, 12), 50)
         results = self.store.similarity_search(
-            self.embedder.embed_query(query), top_k=max(top_k, 8)
+            self.embedder.embed_query(query), top_k=candidate_k
         )
 
         if not results or all(result.score < 0.15 for result in results):
-            keyword_results = self.store.keyword_search(query, top_k=top_k)
+            keyword_results = self.store.keyword_search(query, top_k=candidate_k)
             if keyword_results:
                 deduped: list[SearchResult] = []
                 seen: set[tuple[str, str]] = set()
@@ -97,7 +101,7 @@ class AgentNodes:
                         continue
                     seen.add(key)
                     deduped.append(result)
-                results = deduped[:top_k]
+                results = deduped[:candidate_k]
                 logger.info(
                     "retrieve_fallback",
                     query=query,
@@ -106,6 +110,7 @@ class AgentNodes:
                     attempt=state.get("attempts", 0) + 1,
                 )
 
+        results = self.reranker.rerank(query, results, top_k=top_k)
         logger.info(
             "retrieve", query=query, hits=len(results), attempt=state.get("attempts", 0) + 1
         )

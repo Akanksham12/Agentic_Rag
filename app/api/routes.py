@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, File, Request, UploadFile
+from fastapi import APIRouter, File, Header, HTTPException, Request, UploadFile
 from fastapi.responses import RedirectResponse
 
 from app.api.models import HealthResponse, IngestResponse, QueryRequest, QueryResponse
@@ -44,14 +44,24 @@ def health(request: Request) -> HealthResponse:
 
 
 @router.post("/query", response_model=QueryResponse, tags=["rag"])
-def query(request: Request, body: QueryRequest) -> QueryResponse:
+def query(
+    request: Request,
+    body: QueryRequest,
+    groq_api_key: Annotated[str | None, Header(alias="x-groq-api-key")] = None,
+) -> QueryResponse:
     """Answer a question through the agentic RAG graph.
 
     The response includes the decision trace (route taken, attempts, grounded,
     abstained) so callers can see how the agent reasoned.
     """
+    groq_api_key = groq_api_key.strip() if groq_api_key else None
+    if request.app.state.settings.llm_provider == "groq" and not groq_api_key:
+        raise HTTPException(
+            status_code=422,
+            detail="Provide your Groq API key in the x-groq-api-key header.",
+        )
     agent = request.app.state.agent
-    result = agent.run(body.question, top_k=body.top_k)
+    result = agent.run(body.question, top_k=body.top_k, api_key=groq_api_key)
     logger.info(
         "query_handled",
         route=result["route_taken"],

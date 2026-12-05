@@ -37,7 +37,8 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2:3b"
 
-    # Groq cloud (free tier). Key is read from the environment only.
+    # Optional Groq key for internal use. Public hosted queries should pass a
+    # request-scoped key instead of relying on this shared credential.
     groq_api_key: str | None = None
     groq_model: str = "openai/gpt-oss-20b"
 

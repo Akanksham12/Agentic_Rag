@@ -19,6 +19,14 @@ grounding, and abstains ("I don't know") instead of guessing.
 
 **Live demo:** Add your Hugging Face Space URL here after deployment.
 
+The hosted demo asks each visitor for their own Groq API key. Keys are used for
+the current request only and are not written to this app's storage or logs.
+
+The indexed corpus is five foundational AI papers: *Attention Is All You Need*,
+BERT, the original RAG paper, Chain-of-Thought Prompting, and LoRA. Try asking
+about Transformer components, BERT pretraining, how RAG grounds generated
+answers, multi-step reasoning, or parameter-efficient fine-tuning.
+
 ## Architecture
 
 ```mermaid
@@ -30,7 +38,9 @@ flowchart LR
     end
     subgraph Serving
       Q["/POST /query/"] --> AG["LangGraph agent"]
-      AG <--> V
+      AG --> V
+      V --> RR["FlashRank reranker<br/>(local cross-encoder)"]
+      RR --> AG
       AG <--> L{"LLM provider"}
       L -->|default, free| OL["Ollama (local)"]
       L -->|env swap| GQ["Groq (cloud)"]
@@ -175,7 +185,8 @@ the safety net — a precision/recall-style tradeoff measured directly.
 | Vector DB | **Chroma** | Persistence, metadata filtering, and a doc store out of the box — FAISS would need those bolted on. |
 | Cloud LLM | **Groq** | OpenAI-style API → cleanest provider abstraction; fast, free tier. |
 | Local model | **llama3.2:3b** | Fits a 4 GB-VRAM laptop GPU and stays responsive across the agent's multiple calls per query. |
-| Embeddings | **all-MiniLM-L6-v2, always local** | Kept separate from generation so even the hosted demo is free. |
+| Embeddings | **all-MiniLM-L6-v2, always local** | Kept separate from generation so the hosted demo only uses visitor-provided Groq keys. |
+| Reranking | **FlashRank, local cross-encoder** | Reorders a broader dense-retrieval candidate set using query-passage relevance. |
 | Provider seam | `LLMProvider` + factory | Swap local↔cloud with one env var, keys from env only. |
 | Chunking seam | `Splitter` protocol | Strategy is swappable without touching the pipeline. |
 | Orchestration | **LangGraph** | Explicit, inspectable state machine for the adaptive/corrective control flow. |
@@ -202,22 +213,23 @@ complete solution.
   the credible eval use Groq, which is far less prone to this.
 - **LLM-judged metrics are not perfectly deterministic.** The judge model is
   pinned, but scores can vary run to run.
-- **Retrieval is single-vector dense only** (no hybrid/BM25, no reranker).
+- **Retrieval is dense-only** (no hybrid/BM25); FlashRank reranks the dense
+  candidates but cannot recover a relevant passage missing from that candidate set.
 - **The corpus is small** (5 papers) — sized for a demo, not production recall.
 - **No multi-turn memory / conversation state** — each query is independent.
 
 ## Deployment
 
-Hosted on Hugging Face Spaces (Docker), using Groq for generation so the demo
-needs no GPU. The image (see `Dockerfile`) bakes the embedding model and
-pre-ingests the corpus; the provider is selected with the `LLM_PROVIDER` and
-`GROQ_API_KEY` environment variables set on the Space. Add the deployed Space
-URL here after creating your own Space.
+Hosted on Hugging Face Spaces. The image (see `Dockerfile`) bakes the embedding
+model and pre-ingests the corpus; visitors provide their Groq key in the UI for
+each request. Do not configure a shared `GROQ_API_KEY` for public query traffic.
+The local API accepts the same key through the `x-groq-api-key` header when
+`LLM_PROVIDER=groq`.
 
 ## Tech stack
 
-FastAPI · LangGraph · Chroma · sentence-transformers (MiniLM) · Ollama · Groq ·
-Pydantic · structlog · pytest · ruff.
+FastAPI · LangGraph · Chroma · sentence-transformers (MiniLM) · FlashRank ·
+Ollama · Groq · Pydantic · structlog · pytest · ruff.
 
 ## Further reading
 
